@@ -1,0 +1,15 @@
+{
+  "name": "difflab",
+  "version": "0.1.0",
+  "description": "A diff engine built from scratch with Myers' O(ND) algorithm — line, word and character diffing, unified-diff output, zero dependencies.",
+  "type": "module",
+  "bin": { "difflab": "bin/difflab.js" },
+  "exports": "./lib/index.js",
+  "files": ["lib", "bin"],
+  "scripts": { "test": "node --test" },
+  "keywords": ["diff", "myers", "lcs", "edit-distance", "unified-diff", "patch", "text", "compare"],
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "repository": { "type": "git", "url": "https://github.com/velutinous/difflab.git" },
+  "homepage": "https://velutinous.github.io/difflab/demo/"
+}
