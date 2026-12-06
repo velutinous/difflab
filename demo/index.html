@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>difflab — a diff engine from scratch (Myers algorithm)</title>
+<meta name="description" content="Compare two texts with the Myers O(ND) diff algorithm, implemented from scratch and running in your browser — line, word and character level." />
+<style>
+  :root {
+    --bg: #0B0B14; --panel: #12121c; --panel2: #0e0e16; --line: rgba(255,255,255,.1);
+    --ink: #E9E9F2; --dim: #9A9AB2; --faint: #6c6c86;
+    --purple: #9B7BFF; --green: #2CE59B; --red: #FF6B6B;
+    --ins-bg: rgba(44,229,155,.14); --del-bg: rgba(255,107,107,.14);
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: -apple-system, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 600px at 80% -10%, rgba(155,123,255,.14), transparent 60%),
+                 radial-gradient(1000px 600px at -10% 110%, rgba(44,229,155,.10), transparent 60%), var(--bg);
+         color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; line-height: 1.5; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 40px 20px 72px; }
+  header h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.5px; }
+  header h1 .dot { color: var(--green); }
+  header p { color: var(--dim); margin: 0; max-width: 72ch; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 24px 0 14px; }
+  .pane label { display: block; font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--faint); margin: 0 0 6px; }
+  textarea { width: 100%; min-height: 190px; background: #0a0a12; border: 1px solid var(--line); border-radius: 12px;
+             color: var(--ink); font-family: var(--mono); font-size: 13px; padding: 12px; resize: vertical; tab-size: 2; }
+  textarea:focus { outline: none; border-color: var(--purple); box-shadow: 0 0 0 3px rgba(155,123,255,.18); }
+  .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+  .seg button { background: none; border: none; color: var(--dim); padding: 7px 16px; border-radius: 999px; cursor: pointer; font-size: 13px; font-weight: 600; }
+  .seg button.active { color: #06060c; background: linear-gradient(90deg, var(--purple), var(--green)); }
+  .statline { margin-left: auto; font-family: var(--mono); font-size: 13px; color: var(--dim); }
+  .statline .add { color: var(--green); font-weight: 700; }
+  .statline .del { color: var(--red); font-weight: 700; }
+  .out { background: linear-gradient(180deg, var(--panel), var(--panel2)); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .diff { font-family: var(--mono); font-size: 13px; }
+  .drow { display: grid; grid-template-columns: 44px 44px 1fr; align-items: stretch; border-bottom: 1px solid rgba(255,255,255,.04); }
+  .drow .gutter { text-align: right; padding: 2px 8px; color: var(--faint); user-select: none; font-size: 11px; background: rgba(255,255,255,.015); }
+  .drow .txt { padding: 2px 12px; white-space: pre-wrap; word-break: break-word; }
+  .drow.equal .txt { color: var(--ink); }
+  .drow.insert { background: var(--ins-bg); } .drow.insert .txt::before { content: "+ "; color: var(--green); }
+  .drow.delete { background: var(--del-bg); } .drow.delete .txt::before { content: "− "; color: var(--red); }
+  .drow.insert .gutter.b { color: var(--green); } .drow.delete .gutter.a { color: var(--red); }
+  .inline { padding: 16px 18px; font-family: var(--mono); font-size: 14px; white-space: pre-wrap; word-break: break-word; line-height: 1.7; }
+  .inline ins { background: var(--ins-bg); color: var(--green); text-decoration: none; border-radius: 3px; padding: 1px 2px; }
+  .inline del { background: var(--del-bg); color: var(--red); text-decoration: line-through; border-radius: 3px; padding: 1px 2px; }
+  .empty { padding: 28px; text-align: center; color: var(--faint); }
+  .foot { color: var(--faint); font-size: 13px; margin-top: 30px; text-align: center; }
+  .foot a { color: var(--purple); text-decoration: none; }
+  @media (max-width: 640px) { .panes { grid-template-columns: 1fr; } .drow { grid-template-columns: 34px 34px 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>difflab<span class="dot">.</span></h1>
+    <p>Compare two texts with Myers’ O(ND) diff algorithm — the one behind <code>git diff</code> — implemented from scratch and running right here in your browser. Edit either side and the diff updates live.</p>
+  </header>
+
+  <div class="panes">
+    <div class="pane">
+      <label for="a">Original</label>
+      <textarea id="a" spellcheck="false"></textarea>
+    </div>
+    <div class="pane">
+      <label for="b">Modified</label>
+      <textarea id="b" spellcheck="false"></textarea>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="seg" id="mode">
+      <button data-mode="lines" class="active">Lines</button>
+      <button data-mode="words">Words</button>
+      <button data-mode="chars">Characters</button>
+    </div>
+    <div class="statline" id="stat"></div>
+  </div>
+
+  <div class="out"><div id="diff" class="diff"></div></div>
+
+  <p class="foot">Built from scratch — Myers’ shortest-edit-script algorithm, line/word/character diffing, and unified-diff output, zero dependencies.
+     <a href="https://github.com/velutinous/difflab">Source on GitHub</a></p>
+</div>
+
+<script type="module">
+import { diffSequences, splitLines, diffWords, diffChars, editDistance, stat } from "../lib/index.js";
+
+const A_DEFAULT = `function greet(name) {
+  const hour = new Date().getHours();
+  let part = "day";
+  if (hour < 12) part = "morning";
+  console.log("Good " + part + ", " + name);
+  return part;
+}`;
+const B_DEFAULT = `function greet(name, loud) {
+  const hour = new Date().getHours();
+  let part = "day";
+  if (hour < 12) part = "morning";
+  else if (hour < 18) part = "afternoon";
+  const msg = "Good " + part + ", " + name;
+  console.log(loud ? msg.toUpperCase() : msg);
+  return part;
+}`;
+
+const $ = (id) => document.getElementById(id);
+let mode = "lines";
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+function renderLines(a, b) {
+  const ops = diffSequences(splitLines(a), splitLines(b));
+  let ai = 0, bi = 0, rows = "";
+  for (const op of ops) {
+    if (op.type === "equal") { ai++; bi++; rows += row("equal", ai, bi, op.value); }
+    else if (op.type === "delete") { ai++; rows += row("delete", ai, "", op.value); }
+    else { bi++; rows += row("insert", "", bi, op.value); }
+  }
+  return `<div>${rows}</div>`;
+}
+function row(type, a, b, text) {
+  return `<div class="drow ${type}"><div class="gutter a">${a}</div><div class="gutter b">${b}</div><div class="txt">${esc(text) || "&nbsp;"}</div></div>`;
+}
+
+function renderInline(runs) {
+  let html = "";
+  for (const r of runs) {
+    const t = esc(r.value);
+    if (r.type === "equal") html += t;
+    else if (r.type === "insert") html += `<ins>${t}</ins>`;
+    else html += `<del>${t}</del>`;
+  }
+  return `<div class="inline">${html}</div>`;
+}
+
+function render() {
+  const a = $("a").value, b = $("b").value;
+  const { insertions, deletions } = stat(a, b);
+  const d = editDistance(splitLines(a), splitLines(b));
+  $("stat").innerHTML = `<span class="add">+${insertions}</span> <span class="del">−${deletions}</span> &nbsp;·&nbsp; edit distance ${d}`;
+
+  const diff = $("diff");
+  if (a === b) { diff.innerHTML = `<div class="empty">The two texts are identical.</div>`; return; }
+  if (mode === "lines") diff.innerHTML = renderLines(a, b);
+  else diff.innerHTML = renderInline(mode === "words" ? diffWords(a, b) : diffChars(a, b));
+}
+
+$("mode").addEventListener("click", (e) => {
+  const btn = e.target.closest("button"); if (!btn) return;
+  mode = btn.dataset.mode;
+  [...$("mode").children].forEach((c) => c.classList.toggle("active", c === btn));
+  render();
+});
+$("a").addEventListener("input", render);
+$("b").addEventListener("input", render);
+
+$("a").value = A_DEFAULT;
+$("b").value = B_DEFAULT;
+render();
+</script>
+</body>
+</html>
